@@ -52,6 +52,11 @@ __all__ = ["launch",
 
 JOB_WAIT_PERIOD_SEC = 5
 
+try:
+    from shlex import quote as _quote_arg
+except ImportError:  # Python 2
+    from pipes import quote as _quote_arg
+
 
 def build_command(launcher, layer):
     """
@@ -322,7 +327,11 @@ def _serialize(launcher, use_pycuerun):
             if isinstance(cmd, str):
                 sub_element(spec_layer, "cmd", cmd)
             else:
-                sub_element(spec_layer, "cmd", " ".join(cmd))
+                # Quote each element so that argument boundaries are preserved and
+                # shell metacharacters in an argument are not interpreted by the
+                # shell that RQD uses to run the command file.
+                sub_element(spec_layer, "cmd",
+                            " ".join(_quote_arg(str(arg)) for arg in cmd))
         sub_element(spec_layer, "range", str(frame_range))
         sub_element(spec_layer, "chunk", str(layer.get_chunk_size()))
 
