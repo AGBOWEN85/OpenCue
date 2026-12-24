@@ -113,6 +113,8 @@ public class JobSpec {
 
     public static final Pattern NAME_PATTERN = Pattern.compile(NAME_REGEX);
 
+    public static final Pattern SAFE_SPEC_VALUE_PATTERN = Pattern.compile("^[\\w.-]+$");
+
     public String conformJobName(String name) {
 
         if (name == null) {
@@ -209,6 +211,16 @@ public class JobSpec {
         show = rootElement.getChildTextTrim("show");
         shot = conformShotName(rootElement.getChildTextTrim("shot"));
         user = rootElement.getChildTextTrim("user");
+
+        // The show and user are embedded in the job name and in the frame log path, which
+        // clients may pass to a shell. Restrict them to a safe character set.
+        if (show != null && !SAFE_SPEC_VALUE_PATTERN.matcher(show).matches()) {
+            throw new SpecBuilderException("The show name contains invalid characters.");
+        }
+        if (user == null || !SAFE_SPEC_VALUE_PATTERN.matcher(user).matches()) {
+            throw new SpecBuilderException("The user name must be composed of alpha numeric "
+                    + "characters, periods, underscores and dashes.");
+        }
         uid = Optional.ofNullable(rootElement.getChildTextTrim("uid")).map(Integer::parseInt);
         email = rootElement.getChildTextTrim("email");
 

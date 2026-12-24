@@ -98,6 +98,53 @@ public class JobSpecTests extends AbstractTransactionalJUnit4SpringContextTests 
         }
     }
 
+    private void assertUserRejected(String user) {
+        String xml = readJobSpec("jobspec_1_12.xml").replace("<user>testuser</user>",
+                "<user>" + user + "</user>");
+        try {
+            jobLauncher.parse(xml);
+            fail("Expected exception for user: " + user);
+        } catch (SpecBuilderException e) {
+            assertEquals("The user name must be composed of alpha numeric "
+                    + "characters, periods, underscores and dashes.", e.getMessage());
+        }
+    }
+
+    @Test
+    public void testParseRejectsShellMetacharactersInUser() {
+        assertUserRejected("x';touch pwned;#");
+        assertUserRejected("a b");
+        assertUserRejected("a$(id)");
+        assertUserRejected("a`id`");
+        assertUserRejected("a|b");
+        assertUserRejected("a/b");
+    }
+
+    @Test
+    public void testParseRejectsEmptyUser() {
+        assertUserRejected("");
+    }
+
+    @Test
+    public void testParseAcceptsSafeUser() {
+        String xml = readJobSpec("jobspec_1_12.xml").replace("<user>testuser</user>",
+                "<user>first.last_1-b</user>");
+        JobSpec spec = jobLauncher.parse(xml);
+        assertEquals("testing-default-first.last_1-b_test", spec.getJobs().get(0).detail.name);
+    }
+
+    @Test
+    public void testParseRejectsShellMetacharactersInShow() {
+        String xml = readJobSpec("jobspec_1_12.xml").replace("<show>testing</show>",
+                "<show>x';touch pwned;#</show>");
+        try {
+            jobLauncher.parse(xml);
+            fail("Expected exception");
+        } catch (SpecBuilderException e) {
+            assertEquals("The show name contains invalid characters.", e.getMessage());
+        }
+    }
+
     @Test
     public void testParseGpuSuccess() {
         String xml = readJobSpec("jobspec_1_12.xml");
