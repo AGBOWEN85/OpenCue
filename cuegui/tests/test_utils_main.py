@@ -16,6 +16,8 @@
 """Tests for cuegui.Utils."""
 
 
+import os
+import shlex
 import unittest
 
 import mock
@@ -177,6 +179,57 @@ class UtilsViewerTests(unittest.TestCase):
                                         self._job(succeeded_frames=10)])['completed'])
         self.assertFalse(
             cuegui.Utils.countJobTypes([self._job(running_frames=1)])['completed'])
+
+
+class UtilsShellQuotingTests(unittest.TestCase):
+    """Log paths and titles derived from job data must not be shell-interpreted."""
+
+    PAYLOAD = "/logs/job';touch pwned;#.frame.rqlog"
+
+    @staticmethod
+    def _tokens(command):
+        """Splits a command the way a POSIX shell would."""
+        return shlex.split(command)
+
+    @mock.patch('cuegui.Utils.popupWeb', new=mock.Mock(return_value=False))
+    @mock.patch('cuegui.Utils.shellOut')
+    def test_popupTailQuotesPath(self, shellOutMock):
+        cuegui.Utils.popupTail(self.PAYLOAD)
+
+        command = shellOutMock.call_args[0][0]
+        tokens = self._tokens(command)
+        # xterm ... -title <basename> -e <single command string>
+        self.assertEqual('-e', tokens[-2])
+        self.assertEqual(os.path.basename(self.PAYLOAD), tokens[tokens.index('-title') + 1])
+        inner_tokens = self._tokens(tokens[-1])
+        self.assertEqual(['/usr/bin/tail', '-n+0', '-f', self.PAYLOAD], inner_tokens)
+
+    @mock.patch('cuegui.Utils.checkShellOut')
+    @mock.patch('cuegui.Utils.popupWeb', new=mock.Mock(return_value=False))
+    @mock.patch('cuegui.app')
+    @mock.patch.dict(os.environ, {'EDITOR': 'vim'})
+    def test_popupViewQuotesPath(self, _appMock, checkShellOutMock):
+        cuegui.Utils.popupView(self.PAYLOAD)
+
+        command_list = checkShellOutMock.call_args[0][0]
+        # checkShellOut joins the list and runs it with shell=True.
+        self.assertEqual(['vim', self.PAYLOAD], self._tokens(" ".join(command_list)))
+
+    @mock.patch('cuegui.Utils.getFrameLogFile', new=mock.Mock(return_value=PAYLOAD))
+    @mock.patch('cuegui.Utils.shellOut')
+    @mock.patch('os.path.isfile', new=mock.Mock(return_value=True))
+    def test_popupFrameXdiffQuotesTitleAndPath(self, shellOutMock):
+        frame = mock.Mock()
+        frame.data.name = "0001-frame';id;#"
+
+        cuegui.Utils.popupFrameXdiff(mock.Mock(), frame, frame)
+
+        command = shellOutMock.call_args[0][0]
+        tokens = self._tokens(command)
+        self.assertEqual(
+            ['--title1', frame.data.name, self.PAYLOAD,
+             '--title1', frame.data.name, self.PAYLOAD],
+            tokens[1:])
 
 
 if __name__ == '__main__':

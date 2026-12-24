@@ -26,6 +26,7 @@ import getpass
 import os
 import platform
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -509,9 +510,10 @@ def getLastLine(path):
 def popupTail(file, facility=None):
     """Opens an xterm window showing the tail of the given file."""
     if file and not popupWeb(file, facility):
+        tail_cmd = "/usr/bin/tail -n+0 -f %s" % shlex.quote(str(file))
         job_log_cmd = (
                 "/usr/bin/xterm -sb -sl 4096 -n RQLOG -geometry 200x50+0+0 -title %s "
-                "-e '/usr/bin/tail -n+0 -f %s'" % (os.path.basename(file), file))
+                "-e %s" % (shlex.quote(os.path.basename(str(file))), shlex.quote(tail_cmd)))
         shellOut(job_log_cmd)
 
 
@@ -529,7 +531,7 @@ def popupView(file, facility=None):
                 job_log_cmd = job_log_cmd.split()
         else:
             job_log_cmd = cuegui.Constants.DEFAULT_EDITOR.split()
-        job_log_cmd.append(str(file))
+        job_log_cmd.append(shlex.quote(str(file)))
         checkShellOut(job_log_cmd)
 
 
@@ -571,7 +573,9 @@ def popupFrameXdiff(job, frame1, frame2, frame3 = None):
         if os.path.isfile(command):
             for frame in [frame1, frame2, frame3]:
                 if frame:
-                    command += " --title1 %s %s" % (frame.data.name, getFrameLogFile(job, frame))
+                    command += " --title1 %s %s" % (
+                        shlex.quote(str(frame.data.name)),
+                        shlex.quote(str(getFrameLogFile(job, frame))))
             shellOut(command)
 
 ################################################################################
