@@ -34,6 +34,25 @@ import opencue_proto.rqd_pb2_grpc
 import rqd.rqconstants
 
 
+class _TokenClientInterceptor(grpc.UnaryUnaryClientInterceptor):
+    """Attaches the RQD bearer token to every outgoing unary call."""
+
+    def __init__(self, token):
+        self._header = ('authorization', 'Bearer ' + token)
+
+    def intercept_unary_unary(self, continuation, client_call_details, request):
+        metadata = list(client_call_details.metadata or [])
+        metadata.append(self._header)
+        details = grpc.ClientCallDetails()
+        details.method = client_call_details.method
+        details.timeout = client_call_details.timeout
+        details.metadata = metadata
+        details.credentials = client_call_details.credentials
+        details.wait_for_ready = getattr(client_call_details, 'wait_for_ready', None)
+        details.compression = getattr(client_call_details, 'compression', None)
+        return continuation(details, request)
+
+
 class RqdHost(object):
     """An RQD host.
 
@@ -44,6 +63,9 @@ class RqdHost(object):
         self.rqdPort = rqdPort
 
         channel = grpc.insecure_channel('%s:%s' % (self.rqdHost, self.rqdPort))
+        if rqd.rqconstants.RQD_GRPC_AUTH_TOKEN:
+            channel = grpc.intercept_channel(
+                channel, _TokenClientInterceptor(rqd.rqconstants.RQD_GRPC_AUTH_TOKEN))
         self.stub = opencue_proto.rqd_pb2_grpc.RqdInterfaceStub(channel)
         self.frameStub = opencue_proto.rqd_pb2_grpc.RunningFrameStub(channel)
 
