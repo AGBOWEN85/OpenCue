@@ -15,18 +15,22 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { exec as execCallback } from "child_process";
+import { execFile as execFileCallback } from "child_process";
 import { promisify } from "util";
 import { handleError } from "@/app/utils/notify_utils";
+import { resolveLogPath } from "@/lib/log_path";
 
-const exec = promisify(execCallback);
-async function countLines(filename: string | null) {
+const execFile = promisify(execFileCallback);
+async function countLines(rawPath: string | null) {
   try {
-    const result = await exec(`wc -l ${filename}`);
-    if (result.stdout.includes("No such file or directory")) {
+    // Validate and canonicalize the caller-supplied path, then run wc without
+    // a shell so the path can never be interpreted as command syntax.
+    const resolved = await resolveLogPath(rawPath);
+    if (!resolved.ok) {
       return -1;
     }
-    return parseInt(result.stdout.trim().split(" ")[0]);
+    const result = await execFile("wc", ["-l", "--", resolved.realPath], { timeout: 10000 });
+    return parseInt(result.stdout.trim().split(/\s+/)[0], 10);
   } catch (error) {
     handleError(`Error reading logfile: ${error}`);
     return -1;
