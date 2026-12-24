@@ -88,6 +88,13 @@ pub struct GrpcConfig {
     pub backoff_delay_max: Duration,
     pub backoff_jitter_percentage: f64,
     pub backoff_retry_attempts: usize,
+    /// Shared secret that callers must present as `authorization: Bearer <token>` metadata on
+    /// every call to the rqd grpc server. When unset (or empty), only loopback peers are accepted
+    /// unless `allow_unauthenticated` is enabled.
+    pub auth_token: Option<String>,
+    /// Explicitly accept unauthenticated calls from any peer when no `auth_token` is configured.
+    /// Insecure: anyone able to reach the rqd port can execute commands on this host.
+    pub allow_unauthenticated: bool,
 }
 
 impl Default for GrpcConfig {
@@ -101,6 +108,8 @@ impl Default for GrpcConfig {
             backoff_delay_max: Duration::from_secs(60),
             backoff_jitter_percentage: 10.0,
             backoff_retry_attempts: 20,
+            auth_token: None,
+            allow_unauthenticated: false,
         }
     }
 }
@@ -191,6 +200,58 @@ mod tests {
     use tempfile::Builder;
 
     use super::{Config, MachineConfig};
+
+    #[test]
+    fn grpc_config_defaults_to_no_token_and_no_unauthenticated_access() {
+        let grpc = super::GrpcConfig::default();
+        assert!(grpc.auth_token.is_none());
+        assert!(!grpc.allow_unauthenticated);
+    }
+
+    #[test]
+    fn load_file_reads_grpc_auth_settings() {
+        let mut config_file = Builder::new()
+            .suffix(".yaml")
+            .tempfile()
+            .expect("temp config file");
+        writeln!(
+            config_file,
+            "grpc:\n  auth_token: s3cret\n  allow_unauthenticated: true"
+        )
+        .expect("write config");
+
+        let config = Config::load_file(
+            config_file
+                .path()
+                .to_str()
+                .expect("config path should be valid UTF-8"),
+        )
+        .expect("config should load");
+
+        assert_eq!(config.grpc.auth_token.as_deref(), Some("s3cret"));
+        assert!(config.grpc.allow_unauthenticated);
+    }
+
+    #[test]
+    fn load_file_without_grpc_auth_settings_keeps_secure_defaults() {
+        let mut config_file = Builder::new()
+            .suffix(".yaml")
+            .tempfile()
+            .expect("temp config file");
+        writeln!(config_file, "grpc:\n  rqd_port: 9000").expect("write config");
+
+        let config = Config::load_file(
+            config_file
+                .path()
+                .to_str()
+                .expect("config path should be valid UTF-8"),
+        )
+        .expect("config should load");
+
+        assert_eq!(config.grpc.rqd_port, 9000);
+        assert!(config.grpc.auth_token.is_none());
+        assert!(!config.grpc.allow_unauthenticated);
+    }
 
     #[test]
     fn machine_config_defaults_to_unlocked_nimby_startup() {
