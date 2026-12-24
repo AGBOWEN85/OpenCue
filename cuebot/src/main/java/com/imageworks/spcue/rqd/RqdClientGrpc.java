@@ -23,8 +23,10 @@ import java.util.concurrent.TimeUnit;
 
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.stub.MetadataUtils;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.LogManager;
 
@@ -66,6 +68,13 @@ public final class RqdClientGrpc implements RqdClient {
     private LoadingCache<String, ManagedChannel> channelCache;
 
     private boolean testMode = false;
+
+    /** Shared secret presented to RQD in the authorization header; unset sends no credentials. */
+    private volatile String rqdAuthToken;
+
+    public void setRqdAuthToken(String rqdAuthToken) {
+        this.rqdAuthToken = rqdAuthToken;
+    }
 
     /** Client without a launch breaker. */
     public RqdClientGrpc(int rqdServerPort, int rqdCacheSize, int rqdCacheExpiration,
@@ -110,6 +119,15 @@ public final class RqdClientGrpc implements RqdClient {
                     public ManagedChannel load(String host) throws Exception {
                         ManagedChannelBuilder<?> channelBuilder = ManagedChannelBuilder
                                 .forAddress(host, rqdServerPort).usePlaintext();
+                        if (rqdAuthToken != null && !rqdAuthToken.isEmpty()) {
+                            Metadata headers = new Metadata();
+                            headers.put(
+                                    Metadata.Key.of("authorization",
+                                            Metadata.ASCII_STRING_MARSHALLER),
+                                    "Bearer " + rqdAuthToken);
+                            channelBuilder
+                                    .intercept(MetadataUtils.newAttachHeadersInterceptor(headers));
+                        }
                         return channelBuilder.build();
                     }
                 });

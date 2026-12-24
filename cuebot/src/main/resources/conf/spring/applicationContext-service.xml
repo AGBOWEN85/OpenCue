@@ -58,6 +58,7 @@
     <constructor-arg index="6" type="int">
       <value>${grpc.rqd_launch_breaker_cooldown_s:60}</value>
     </constructor-arg>
+    <property name="rqdAuthToken" value="${grpc.rqd_auth_token:}" />
   </bean>
 
   <bean id="launchQueue" class="org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor">

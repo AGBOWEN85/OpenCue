@@ -50,6 +50,13 @@ RQD_GRPC_SLEEP_SEC = 60 * 60 * 24
 RQD_GRPC_CONNECTION_ATTEMPT_SLEEP_SEC = 15
 RQD_GRPC_RETRY_CONNECTION = True
 CUEBOT_GRPC_PORT = 8443
+# Shared secret that callers of the RQD gRPC control service must present in the
+# "authorization" metadata entry as "Bearer <token>". The control service refuses to start
+# without one unless RQD_GRPC_ALLOW_UNAUTHENTICATED is explicitly enabled.
+RQD_GRPC_AUTH_TOKEN = os.environ.get('RQD_GRPC_AUTH_TOKEN') or None
+# Insecure escape hatch: start the control service without caller authentication. Only use on
+# networks where the RQD port is otherwise unreachable by untrusted parties.
+RQD_GRPC_ALLOW_UNAUTHENTICATED = False
 
 # RQD behavior:
 RSS_UPDATE_INTERVAL = 10
@@ -203,6 +210,11 @@ try:
 
         if config.has_option(__override_section, "RQD_GRPC_PORT"):
             RQD_GRPC_PORT = config.getint(__override_section, "RQD_GRPC_PORT")
+        if config.has_option(__override_section, "RQD_GRPC_AUTH_TOKEN"):
+            RQD_GRPC_AUTH_TOKEN = config.get(__override_section, "RQD_GRPC_AUTH_TOKEN") or None
+        if config.has_option(__override_section, "RQD_GRPC_ALLOW_UNAUTHENTICATED"):
+            RQD_GRPC_ALLOW_UNAUTHENTICATED = config.getboolean(__override_section,
+                                                               "RQD_GRPC_ALLOW_UNAUTHENTICATED")
         if config.has_option(__override_section, "CUEBOT_GRPC_PORT"):
             CUEBOT_GRPC_PORT = config.getint(__override_section, "CUEBOT_GRPC_PORT")
         if config.has_option(__override_section, "OVERRIDE_CORES"):

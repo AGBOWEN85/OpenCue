@@ -26,6 +26,7 @@ from random import shuffle
 import abc
 import atexit
 import datetime
+import hmac
 import logging
 import os
 import platform
@@ -188,6 +189,29 @@ class RunningFrame(object):
             self.rqCore.deleteFrame(self.frameId)
 
 
+class TokenAuthInterceptor(grpc.ServerInterceptor):
+    """Rejects every RPC that does not carry the expected bearer token in its metadata."""
+
+    def __init__(self, token):
+        self._token = token.encode('utf-8')
+
+        def _deny(request, context):
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, 'Missing or invalid credentials')
+
+        self._denyHandler = grpc.unary_unary_rpc_method_handler(_deny)
+
+    def intercept_service(self, continuation, handler_call_details):
+        for key, value in handler_call_details.invocation_metadata or ():
+            if key.lower() == 'authorization':
+                if isinstance(value, str):
+                    value = value.encode('utf-8')
+                expected = b'Bearer ' + self._token
+                if hmac.compare_digest(value, expected):
+                    return continuation(handler_call_details)
+        log.warning('Rejected unauthenticated RPC %s', handler_call_details.method)
+        return self._denyHandler
+
+
 class GrpcServer(object):
     """gRPC server class for managing messages from Cuebot back to RQD.
 
@@ -196,8 +220,19 @@ class GrpcServer(object):
 
     def __init__(self, rqCore):
         self.rqCore = rqCore
+        interceptors = []
+        token = rqd.rqconstants.RQD_GRPC_AUTH_TOKEN
+        if token:
+            interceptors.append(TokenAuthInterceptor(token))
+        elif rqd.rqconstants.RQD_GRPC_ALLOW_UNAUTHENTICATED:
+            log.critical('RQD_GRPC_ALLOW_UNAUTHENTICATED is enabled: the RQD control service '
+                         'accepts commands from any caller that can reach it')
+        else:
+            raise rqd.rqexceptions.RqdException(
+                'RQD_GRPC_AUTH_TOKEN must be set to start the RQD gRPC control service')
         self.server = grpc.server(
-            futures.ThreadPoolExecutor(max_workers=rqd.rqconstants.RQD_GRPC_MAX_WORKERS))
+            futures.ThreadPoolExecutor(max_workers=rqd.rqconstants.RQD_GRPC_MAX_WORKERS),
+            interceptors=interceptors)
         self.servicers = ['RqdInterfaceServicer']
         listenAddress = "[::]"
         if rqd.rqconstants.RQD_NETWORK_INTERFACE:
