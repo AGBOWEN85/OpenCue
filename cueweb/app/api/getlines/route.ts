@@ -15,18 +15,23 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { exec as execCallback } from "child_process";
+import { execFile as execFileCallback } from "child_process";
 import { promisify } from "util";
 import { handleError } from "@/app/utils/notify_utils";
+import { resolveLogPath } from "@/lib/log_path";
 
-const exec = promisify(execCallback);
+const execFile = promisify(execFileCallback);
 
+// The filename must already be canonicalized/validated (see resolveLogPath).
+// execFile is used (no shell) and start/end are validated integers, so no
+// caller-supplied value can be interpreted as shell syntax.
 async function getLines(filename: string, start: number, end: number) {
   if (start <= 0) {
     return "start cannot be <= 0.";
   }
-  const result = await exec(`sed -n '${start},${end}p' ${filename}`);
-  //const result = await exec(`cat ${filename}`)
+  const result = await execFile("sed", ["-n", `${start},${end}p`, "--", filename], {
+    timeout: 10000,
+  });
   return result.stdout;
 }
 
@@ -41,7 +46,20 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ message: "Query parameter not provided" }, { status: 500 });
   }
 
-  let lines = await getLines(path, parseInt(start), parseInt(end));
+  if (!/^\d+$/.test(start) || !/^\d+$/.test(end)) {
+    return NextResponse.json({ error: "start and end must be integers" }, { status: 400 });
+  }
 
-  return NextResponse.json({ lines });
+  const resolved = await resolveLogPath(path);
+  if (!resolved.ok) {
+    return NextResponse.json({ error: resolved.error }, { status: resolved.status });
+  }
+
+  try {
+    const lines = await getLines(resolved.realPath, parseInt(start, 10), parseInt(end, 10));
+    return NextResponse.json({ lines });
+  } catch (error) {
+    handleError(`Error reading logfile: ${error}`);
+    return NextResponse.json({ error: "Unable to read log file" }, { status: 500 });
+  }
 }
