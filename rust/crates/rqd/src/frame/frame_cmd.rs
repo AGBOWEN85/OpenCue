@@ -32,6 +32,26 @@ struct BecomeUser {
     username: String,
 }
 
+/// Validates that `username` is a conservative, shell-safe account name
+/// (letters, digits, `_`, `-`, `.`; at most 32 characters; not starting with `-` or `.`).
+#[allow(dead_code)]
+fn validate_username(username: &str) -> Result<()> {
+    let valid = !username.is_empty()
+        && username.len() <= 32
+        && !username.starts_with(['-', '.'])
+        && username
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if valid {
+        Ok(())
+    } else {
+        Err(miette!(
+            "Invalid username {:?}: only ASCII letters, digits, '_', '-' and '.' are allowed",
+            username
+        ))
+    }
+}
+
 impl Display for BecomeUser {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let passwd = Uuid::new_v4().to_string();
@@ -85,6 +105,11 @@ impl FrameCmdBuilder {
             .filter_map(|arg| arg.to_str())
             .collect();
         let cmd_str = args.join(" ");
+        // The username is interpolated into shell text (`useradd`/`su`), reject anything that is
+        // not a plain account name before any file is written.
+        if let Some(become_user) = &self.become_user {
+            validate_username(&become_user.username)?;
+        }
         // The exit-file wrapper hands the command to `eval` inside a single-quoted string, so
         // every literal single quote has to be escaped (close, escaped quote, reopen) to keep
         // the command text exactly as it was built.
@@ -312,7 +337,7 @@ exit $exit_code
 #[cfg(test)]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod tests {
-    use super::FrameCmdBuilder;
+    use super::{validate_username, FrameCmdBuilder};
     use std::process::Command as StdCommand;
 
     struct BuiltScript {
@@ -525,5 +550,117 @@ mod tests {
 
         let persisted = std::fs::read_to_string(&built.exit_file).unwrap();
         assert_eq!(persisted.trim(), "143");
+    }
+
+    #[test]
+    fn test_validate_username_accepts_plain_names() {
+        for name in [
+            "render",
+            "Render01",
+            "user_name",
+            "user-name",
+            "user.name",
+            "a",
+            "_svc",
+            &"a".repeat(32),
+        ] {
+            assert!(
+                validate_username(name).is_ok(),
+                "{name:?} should be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_username_rejects_unsafe_names() {
+        let too_long = "a".repeat(33);
+        for name in [
+            "",
+            "render; touch /tmp/pwned; #",
+            "a b",
+            "a\tb",
+            "a\nb",
+            "a&b",
+            "a|b",
+            "a`id`",
+            "a$(id)",
+            "a$HOME",
+            "a'b",
+            "a\"b",
+            "a\\b",
+            "a>b",
+            "a<b",
+            "a*",
+            "a/b",
+            "-rf",
+            "--help",
+            ".hidden",
+            "ünïcode",
+            "a\0b",
+            too_long.as_str(),
+        ] {
+            assert!(
+                validate_username(name).is_err(),
+                "{name:?} should be rejected"
+            );
+        }
+    }
+
+    /// A malicious username must make `build()` fail before any entrypoint is written, so the
+    /// injected text can never end up in a script.
+    #[test]
+    fn test_build_rejects_injected_username_and_writes_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let entrypoint = temp.path().join("entrypoint.sh");
+        let shell = "/bin/bash".to_string();
+        let mut builder = FrameCmdBuilder::new(&shell, entrypoint.to_string_lossy().to_string());
+        builder
+            .with_frame_cmd("echo hello".to_string())
+            .with_exit_file(temp.path().join("exit").to_string_lossy().to_string())
+            .with_become_user(1000, 1000, "render; touch /tmp/pwned; #".to_string());
+
+        assert!(builder.build().is_err());
+        assert!(
+            !entrypoint.exists(),
+            "entrypoint must not be written for an invalid username"
+        );
+    }
+
+    #[test]
+    fn test_build_rejects_injected_username_without_exit_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let entrypoint = temp.path().join("entrypoint.sh");
+        let shell = "/bin/bash".to_string();
+        let mut builder = FrameCmdBuilder::new(&shell, entrypoint.to_string_lossy().to_string());
+        builder
+            .with_frame_cmd("echo hello".to_string())
+            .with_become_user(1000, 1000, "$(touch /tmp/pwned)".to_string());
+
+        assert!(builder.build().is_err());
+        assert!(!entrypoint.exists());
+    }
+
+    /// A valid username still produces the `useradd`/`su` lines in the script.
+    #[test]
+    fn test_build_accepts_valid_username() {
+        let temp = tempfile::tempdir().unwrap();
+        let entrypoint = temp.path().join("entrypoint.sh");
+        let shell = "/bin/bash".to_string();
+        let mut builder = FrameCmdBuilder::new(&shell, entrypoint.to_string_lossy().to_string());
+        builder
+            .with_frame_cmd("echo hello".to_string())
+            .with_exit_file(temp.path().join("exit").to_string_lossy().to_string())
+            .with_become_user(1000, 1001, "render.user-1".to_string());
+
+        let (_cmd, script) = builder.build().unwrap();
+        assert!(entrypoint.exists());
+        assert!(
+            script.contains("useradd -u 1000 -g 1001 -p "),
+            "missing useradd: {script}"
+        );
+        assert!(
+            script.contains(" render.user-1\nsu render.user-1\n"),
+            "missing user switch: {script}"
+        );
     }
 }
