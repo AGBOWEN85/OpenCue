@@ -21,6 +21,16 @@ configurations {
 repositories {
     mavenCentral()
     jcenter()
+    maven { url 'https://maven.aikido.io/3105aad7ba1d40eac7d9a' }
+}
+
+dependencyManagement {
+    dependencies {
+        dependency 'org.springframework:spring-webmvc:5.3.39-tuxcare.24'
+        dependency 'org.springframework:spring-beans:5.3.39-tuxcare.24'
+        dependency 'org.springframework:spring-context:5.3.39-tuxcare.24'
+        dependency 'org.springframework:spring-web:5.3.39-tuxcare.24'
+    }
 }
 
 def grpcVersion = '1.47.0'
