@@ -23,6 +23,9 @@ repositories {
     jcenter()
 }
 
+// Override the Spring Boot managed Spring Framework version (CVE-2022-22950)
+ext['spring-framework.version'] = '5.2.20.RELEASE'
+
 def grpcVersion = '1.47.0'
 def protobufVersion = '3.21.2'
 def activemqVersion = '5.12.0'
