@@ -23,6 +23,7 @@ from __future__ import division
 from __future__ import absolute_import
 
 import os
+import shlex
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -120,6 +121,48 @@ class SerializeFrameRangeTest(unittest.TestCase):
 
         self.assertEqual('1001-2301', range_text)
         self.assertLess(len(range_text), 4000)
+
+
+class SerializeSimpleCommandTest(unittest.TestCase):
+    """Tests how commands are serialized when pycuerun is not used."""
+
+    def setUp(self):
+        outline.Outline.current = None
+
+    def serializeCommand(self, command):
+        ol = outline.Outline()
+        layer = outline.Layer('test')
+        layer.set_arg('command', command)
+        ol.add_layer(layer)
+        launcher = outline.cuerun.OutlineLauncher(ol, user=TEST_USER)
+        outlineXml = ET.fromstring(outline.backend.cue.serialize_simple(launcher))
+        return outlineXml.find('job').find('layers').find('layer').find('cmd').text
+
+    def testListCommandPlainArgsUnchanged(self):
+        self.assertEqual(
+            'echo hello /tmp/some-file_1.txt',
+            self.serializeCommand(['echo', 'hello', '/tmp/some-file_1.txt']))
+
+    def testListCommandQuotesShellMetacharacters(self):
+        cmd = self.serializeCommand(['echo', 'safe; touch /tmp/marker'])
+
+        self.assertEqual("echo 'safe; touch /tmp/marker'", cmd)
+        # The serialized command must round-trip to the original argument list.
+        self.assertEqual(['echo', 'safe; touch /tmp/marker'], shlex.split(cmd))
+
+    def testListCommandPreservesArgumentBoundaries(self):
+        args = ['cmd', 'two words', '$(id)', '`id`', 'a|b', 'a&&b', "it's", '', '>out']
+        cmd = self.serializeCommand(args)
+
+        self.assertEqual(args, shlex.split(cmd))
+
+    def testListCommandNonStringElements(self):
+        self.assertEqual('render --frames 10', self.serializeCommand(['render', '--frames', 10]))
+
+    def testStringCommandNotModified(self):
+        raw = 'echo hello; echo "world" | cat'
+
+        self.assertEqual(raw, self.serializeCommand(raw))
 
 
 class CoresTest(unittest.TestCase):
